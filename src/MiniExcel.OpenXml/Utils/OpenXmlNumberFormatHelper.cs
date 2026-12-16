@@ -20,7 +20,7 @@ internal class OpenXmlNumberFormatHelper
         {
             Sections = sections;
             IsDateTimeFormat = Evaluator.GetFirstSection(Sections, SectionType.Date) is not null;
-            IsTimeSpanFormat = Evaluator.GetFirstSection(Sections, SectionType.Duration) is not null;
+            IsTimeSpanFormat = Sections.FirstOrDefault()?.Type == SectionType.Duration;
         }
         else
         {
@@ -44,7 +44,7 @@ internal class OpenXmlNumberFormatHelper
     public bool IsDateTimeFormat { get; }
 
     /// <summary>
-    /// Gets a value indicating whether the format represents a TimeSpan
+    /// Gets a value indicating whether the first section of the format represents a TimeSpan
     /// </summary>
     public bool IsTimeSpanFormat { get; }
 
@@ -1010,10 +1010,10 @@ internal static class Token
         string.Compare(token, "a/p", StringComparison.OrdinalIgnoreCase) == 0 ||
         IsDurationPart(token);
 
-    public static bool IsDurationPart(string token) =>
-        token.StartsWith("[h", StringComparison.OrdinalIgnoreCase) ||
-        token.StartsWith("[m", StringComparison.OrdinalIgnoreCase) ||
-        token.StartsWith("[s", StringComparison.OrdinalIgnoreCase);
+    // The whole token has to match: colors such as [Magenta] start with the same letters.
+    private static readonly Regex DurationPart = new(@"^\[(h+|m+|s+)\]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public static bool IsDurationPart(string token) => DurationPart.IsMatch(token);
 
     public static bool IsDigit09(string token) => token == "0" || IsDigit19(token);
 

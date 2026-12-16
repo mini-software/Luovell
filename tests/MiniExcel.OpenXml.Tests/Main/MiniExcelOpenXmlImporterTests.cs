@@ -1,4 +1,5 @@
-﻿using ExcelDataReader;
+﻿using ClosedXML.Excel;
+using ExcelDataReader;
 using MiniExcelLib.Core.Exceptions;
 using MiniExcelLib.OpenXml.Tests.Utils;
 using MiniExcelLib.Tests.Common.Utils;
@@ -373,6 +374,45 @@ public class MiniExcelOpenXmlImporterTests(ITestOutputHelper output)
 
         var row = _excelImporter.Query(path.ToString(), true).First();
         Assert.Equal(TimeSpan.FromSeconds(11), (TimeSpan)row.Duration);
+    }
+
+    private class DurationRow
+    {
+        public string Name { get; set; }
+        public TimeSpan Total { get; set; }
+    }
+
+    [Fact]
+    public void CustomDurationFormatReadsAsTimeSpan()
+    {
+        // [h]:mm is a custom format, written by Excel for totals over 24 hours.
+        var path = PathHelper.GetFile("xlsx/TestCustomDurationFormat.xlsx");
+
+        var row = _excelImporter.Query(path, true).First();
+        Assert.Equal(new TimeSpan(30, 15, 0), (TimeSpan)row.Total);
+
+        var rows = _excelImporter.Query<DurationRow>(path).ToList();
+        Assert.Equal(new TimeSpan(30, 15, 0), rows[0].Total);
+        Assert.Equal(new TimeSpan(7, 30, 0), rows[1].Total);
+    }
+
+    [Fact]
+    public void CustomDurationFormatLeavesNumbersAndDatesAlone()
+    {
+        using var path = AutoDeletingPath.Create();
+        using (var workbook = new XLWorkbook())
+        {
+            var sheet = workbook.AddWorksheet();
+            sheet.Cell("A1").Value = 1.5;
+            sheet.Cell("A1").Style.NumberFormat.Format = "[Magenta]0.00";
+            sheet.Cell("B1").Value = 45000;
+            sheet.Cell("B1").Style.NumberFormat.Format = "yyyy-mm-dd;[h]:mm";
+            workbook.SaveAs(path.ToString());
+        }
+
+        var row = _excelImporter.Query(path.ToString()).First();
+        Assert.Equal(1.5, row.A);
+        Assert.Equal(new DateTime(2023, 3, 15), row.B);
     }
 
     [Fact]
