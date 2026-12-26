@@ -58,13 +58,19 @@ namespace Apache.Luovell
         private static void Generate(this OpenXmlElement xmlElement, WordprocessingDocument docx,
             Dictionary<string, object> tags)
         {
+            // Keep the owner when cloning table rows or foreach content: detached
+            // elements cannot tell us which part their image relationships belong to.
+            OpenXmlPart imageOwner = xmlElement is Header header ? (OpenXmlPart)header.HeaderPart
+                : xmlElement is Footer footer ? (OpenXmlPart)footer.FooterPart
+                : docx.MainDocumentPart;
+
             // avoid {{tag}} like <t>{</t><t>{</t> 
             //AvoidSplitTagText(xmlElement);
             // avoid {{tag}} like <t>aa{</t><t>{</t>  test in...
             AvoidSplitTagText(xmlElement);
 
             // Render @foreach blocks.
-            ReplaceForeachStatements(xmlElement, docx, tags);
+            ReplaceForeachStatements(xmlElement, docx, tags, imageOwner);
 
             //Tables
             // Skip tables without {{}} placeholders.
@@ -72,13 +78,13 @@ namespace Apache.Luovell
             {
                 foreach (var table in tables)
                 {
-                    GenerateTable(table, docx, tags);
+                    GenerateTable(table, docx, tags, imageOwner);
                 }
             }
 
             ReplaceIfStatements(xmlElement, tags);
 
-            ReplaceText(xmlElement, docx, tags);
+            ReplaceText(xmlElement, docx, tags, imageOwner);
         }
 
         /// <summary>
@@ -88,7 +94,7 @@ namespace Apache.Luovell
         /// <param name="docx"></param>
         /// <param name="tags"></param>
         /// <exception cref="NotSupportedException"></exception>
-        private static void GenerateTable(Table table, WordprocessingDocument docx, Dictionary<string, object> tags)
+        private static void GenerateTable(Table table, WordprocessingDocument docx, Dictionary<string, object> tags, OpenXmlPart imageOwner)
         {
             var trs = table.Descendants<TableRow>().ToArray(); // remember toarray or system will loop OOM;
 
@@ -151,7 +157,7 @@ namespace Apache.Luovell
 
                             ReplaceIfStatements(newTr, tags: dic);
 
-                            ReplaceText(newTr, docx, tags: dic);
+                            ReplaceText(newTr, docx, dic, imageOwner);
                             //Fix #47 The table should be inserted at the template tag position instead of the last row
                             if (table.Contains(tr))
                             {
@@ -179,7 +185,7 @@ namespace Apache.Luovell
 
                         ReplaceIfStatements(tr, tags: tagObj.ToDictionary());
 
-                        ReplaceText(tr, docx, tags: dic);
+                        ReplaceText(tr, docx, dic, imageOwner);
                     }
                 }
                 else
@@ -187,7 +193,7 @@ namespace Apache.Luovell
                     var matchTxtProp = new Regex(@"(?<={{).*?\.?.*?(?=}})").Match(innerText);
                     if (!matchTxtProp.Success) continue;
 
-                    ReplaceText(tr, docx, tags);
+                    ReplaceText(tr, docx, tags, imageOwner);
                 }
             }
         }
@@ -477,7 +483,7 @@ namespace Apache.Luovell
         /// <param name="p"></param>
         /// <param name="docx"></param>
         /// <param name="tags"></param>
-        private static void ReplaceText(Paragraph p, WordprocessingDocument docx, Dictionary<string, object> tags)
+        private static void ReplaceText(Paragraph p, WordprocessingDocument docx, Dictionary<string, object> tags, OpenXmlPart imageOwner)
         {
             var runs = p.Descendants<Run>().ToArray();
 
@@ -597,18 +603,17 @@ namespace Apache.Luovell
                                     if (pic.Path != null) l_Data = File.ReadAllBytes(pic.Path);
                                     if (pic.Bytes != null) l_Data = pic.Bytes;
 
-                                    var mainPart = docx.MainDocumentPart;
-                                    var imagePart = mainPart.AddImagePart(pic.GetImagePartType);
+                                    var imagePart = AddImagePart(imageOwner, pic);
                                     using (var stream = new MemoryStream(l_Data))
                                     {
                                         imagePart.FeedData(stream);
                                         if (pic.WrappingType == MiniWordPictureWrappingType.Anchor)
                                         {
-                                            AddPictureAnchor(run, mainPart.GetIdOfPart(imagePart), pic);
+                                            AddPictureAnchor(run, imageOwner.GetIdOfPart(imagePart), pic);
                                         }
                                         else
                                         {
-                                            AddPicture(run, mainPart.GetIdOfPart(imagePart), pic);
+                                            AddPicture(run, imageOwner.GetIdOfPart(imagePart), pic);
                                         }
                                         // Keep images on the same line.
                                         run.Append(new Text(" "));
@@ -630,19 +635,17 @@ namespace Apache.Luovell
                                     l_Data = pic.Bytes;
                                 }
 
-                                var mainPart = docx.MainDocumentPart;
-
-                                var imagePart = mainPart.AddImagePart(pic.GetImagePartType);
+                                var imagePart = AddImagePart(imageOwner, pic);
                                 using (var stream = new MemoryStream(l_Data))
                                 {
                                     imagePart.FeedData(stream);
                                     if (pic.WrappingType == MiniWordPictureWrappingType.Anchor)
                                     {
-                                        AddPictureAnchor(run, mainPart.GetIdOfPart(imagePart), pic);
+                                        AddPictureAnchor(run, imageOwner.GetIdOfPart(imagePart), pic);
                                     }
                                     else
                                     {
-                                        AddPicture(run, mainPart.GetIdOfPart(imagePart), pic);
+                                        AddPicture(run, imageOwner.GetIdOfPart(imagePart), pic);
                                     }
                                     
                                 }
@@ -690,12 +693,12 @@ namespace Apache.Luovell
         }
 
         private static void ReplaceText(OpenXmlElement xmlElement, WordprocessingDocument docx,
-            Dictionary<string, object> tags)
+            Dictionary<string, object> tags, OpenXmlPart imageOwner)
         {
             var paragraphs = xmlElement.Descendants<Paragraph>().ToArray();
             foreach (var p in paragraphs)
             {
-                ReplaceText(p, docx, tags);
+                ReplaceText(p, docx, tags, imageOwner);
             }
         }
 
@@ -704,7 +707,7 @@ namespace Apache.Luovell
         /// </summary>
         /// <param name="xmlElement"></param>
         private static void ReplaceForeachStatements(OpenXmlElement xmlElement, WordprocessingDocument docx,
-            Dictionary<string, object> data)
+            Dictionary<string, object> data, OpenXmlPart imageOwner)
         {
             var beginKey = "@foreach";
             var endKey = "@endforeach";
@@ -739,10 +742,10 @@ namespace Apache.Luovell
                         foreach (var ele in loopEles)
                         {
                             if (ele is Table table)
-                                GenerateTable(table, docx, foreachDataDict);
+                                GenerateTable(table, docx, foreachDataDict, imageOwner);
                             else if (ele is Paragraph p)
                             {
-                                ReplaceText(p, docx, foreachDataDict);
+                                ReplaceText(p, docx, foreachDataDict, imageOwner);
                             }
                         }
 
@@ -952,6 +955,15 @@ namespace Apache.Luovell
                 run.Append(runPro);
                 run.Append(text);
             }
+        }
+
+        private static ImagePart AddImagePart(OpenXmlPart owner, MiniWordPicture picture)
+        {
+            if (owner is HeaderPart header)
+                return header.AddImagePart(picture.GetImagePartType);
+            if (owner is FooterPart footer)
+                return footer.AddImagePart(picture.GetImagePartType);
+            return ((MainDocumentPart)owner).AddImagePart(picture.GetImagePartType);
         }
 
         private static void AddPicture(OpenXmlElement appendElement, string relationshipId, MiniWordPicture pic)
