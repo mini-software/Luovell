@@ -430,26 +430,17 @@ namespace Apache.Luovell
                     }
 
                     break;
-                case string stg:
+                case string text:
+                    var equal = bool.TryParse(text, out var left) && bool.TryParse(value, out var right)
+                        ? left == right
+                        : text == value;
                     switch (comparisonOperator)
                     {
                         case "==":
-                            checkStatement = stg == value;
+                            checkStatement = equal;
                             break;
                         case "!=":
-                            checkStatement = stg != value;
-                            break;
-                    }
-
-                    break;
-                case bool btg when bool.TryParse(value, out var boolean):
-                    switch (comparisonOperator)
-                    {
-                        case "==":
-                            checkStatement = btg != boolean;
-                            break;
-                        case "!=":
-                            checkStatement = btg == boolean;
+                            checkStatement = !equal;
                             break;
                     }
 
